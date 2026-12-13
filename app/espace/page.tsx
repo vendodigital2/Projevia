@@ -16,6 +16,7 @@ export default function Espace(){
  const [rows,setRows]=useState<Purchase[]>([]);
  const [email,setEmail]=useState("");
  const [fullName,setFullName]=useState("");
+ const [isAdmin,setIsAdmin]=useState(false);
  const [loading,setLoading]=useState(true);
  const [notice,setNotice]=useState("");
  const [error,setError]=useState("");
@@ -30,6 +31,8 @@ export default function Espace(){
    if(authError||!user){window.location.replace("/connexion?next=%2Fespace%3Ftab%3Dcatalogue");return;}
    setEmail(user.email||"");
    setFullName(user.user_metadata?.full_name||"");
+   const {data:profile}=await db.from("profiles").select("role").eq("id",user.id).single();
+   if(profile?.role==="admin")setIsAdmin(true);
    const [purchasesResult,productsResult]=await Promise.all([
     db.from("purchases").select("id,status,amount_xof,created_at,products(title,pdf_path,short_description)").order("created_at",{ascending:false}),
     db.from("products").select("id,title,slug,short_description,description,price_xof,thumbnail_path").eq("status","published").order("created_at",{ascending:false})
@@ -71,6 +74,7 @@ export default function Espace(){
    </nav>
    <div className="navright account-actions">
     <span className="account-identity"><UserRound size={15}/><span>{fullName||email||"Mon compte"}</span></span>
+    {isAdmin&&<a className="button" href="/admin"><ShieldCheck size={15}/> Administration</a>}
     <button className="button logout-button" onClick={logout}><LogOut size={15}/> Déconnexion</button>
    </div>
   </header>
