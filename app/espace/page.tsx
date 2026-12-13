@@ -1,11 +1,101 @@
 "use client";
+
 import {useEffect,useState} from "react";
 import {createClient} from "@supabase/supabase-js";
-import {BookOpen,Download,LogOut,PackageOpen,ShieldCheck} from "lucide-react";
+import {BookOpen,Download,LogOut,PackageOpen,ShieldCheck,ShoppingBag,Store,UserRound,ArrowRight,LockKeyhole} from "lucide-react";
+
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-type Row={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;pdf_path:string|null;short_description:string}|null};
-export default function Espace(){const [rows,setRows]=useState<Row[]>([]);const [email,setEmail]=useState("");const [loading,setLoading]=useState(true);const [error,setError]=useState("");
-useEffect(()=>{(async()=>{const {data:{user}}=await db.auth.getUser();if(!user){location.href="/";return;}setEmail(user.email||"");const {data,error}=await db.from("purchases").select("id,status,amount_xof,created_at,products(title,pdf_path,short_description)").order("created_at",{ascending:false});if(error)setError(error.message);else setRows((data||[]) as unknown as Row[]);setLoading(false)})()},[]);
-async function download(path:string|null){if(!path)return;const {data,error}=await db.storage.from("product-assets").createSignedUrl(path,60);if(error){setError(error.message);return;}location.href=data.signedUrl}
-async function logout(){await db.auth.signOut();location.href="/"}
-return <main className="dashboard shell"><header className="topbar"><a className="wordmark" href="/">PROJEVIA<span>.</span></a><div className="navright"><span className="user-email">{email}</span><button className="button" onClick={logout}><LogOut size={14}/> Déconnexion</button></div></header><section className="dash-head"><div className="eyebrow">ESPACE PERSONNEL</div><h1>Mes achats</h1><p>Retrouvez ici vos concepts et les documents associés.</p></section>{error&&<p className="message">{error}</p>}{loading?<p>Chargement de votre espace…</p>:rows.length===0?<div className="empty"><PackageOpen/><h3>Aucun achat pour le moment</h3><p>Les dossiers que vous achetez apparaîtront ici.</p><a className="button primary" href="/#catalogue">Explorer le catalogue</a></div>:<div className="purchase-list">{rows.map(r=><article className="purchase" key={r.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{r.products?.title||"Concept Projevia"}</h3><p>{r.products?.short_description}</p><small>{new Date(r.created_at).toLocaleDateString("fr-FR")} · {r.status==="paid"?"Payé":"En attente"}</small></div><div className="purchase-action">{r.status==="paid"?<button className="button primary" onClick={()=>download(r.products?.pdf_path||null)}><Download size={15}/> Télécharger le dossier</button>:<span className="status">Paiement en attente</span>}</div></article>)}</div>}<p className="secure-foot"><ShieldCheck size={14}/> Vos documents sont accessibles uniquement après confirmation du paiement.</p></main>}
+type Product={id:string;title:string;slug:string;short_description:string;description:string;price_xof:number;thumbnail_path:string|null};
+type Purchase={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;pdf_path:string|null;short_description:string}|null};
+
+const money=(value:number)=>new Intl.NumberFormat("fr-FR").format(value)+" FCFA";
+
+export default function Espace(){
+ const [tab,setTab]=useState<"catalogue"|"achats">("catalogue");
+ const [products,setProducts]=useState<Product[]>([]);
+ const [rows,setRows]=useState<Purchase[]>([]);
+ const [email,setEmail]=useState("");
+ const [fullName,setFullName]=useState("");
+ const [loading,setLoading]=useState(true);
+ const [notice,setNotice]=useState("");
+ const [error,setError]=useState("");
+
+ useEffect(()=>{
+  const params=new URLSearchParams(window.location.search);
+  if(params.get("tab")==="achats")setTab("achats");
+  let active=true;
+  (async()=>{
+   const {data:{user},error:authError}=await db.auth.getUser();
+   if(!active)return;
+   if(authError||!user){window.location.replace("/connexion?next=%2Fespace%3Ftab%3Dcatalogue");return;}
+   setEmail(user.email||"");
+   setFullName(user.user_metadata?.full_name||"");
+   const [purchasesResult,productsResult]=await Promise.all([
+    db.from("purchases").select("id,status,amount_xof,created_at,products(title,pdf_path,short_description)").order("created_at",{ascending:false}),
+    db.from("products").select("id,title,slug,short_description,description,price_xof,thumbnail_path").eq("status","published").order("created_at",{ascending:false})
+   ]);
+   if(!active)return;
+   if(purchasesResult.error)setError(purchasesResult.error.message);
+   else setRows((purchasesResult.data||[]) as unknown as Purchase[]);
+   if(productsResult.error)setError(productsResult.error.message);
+   else setProducts((productsResult.data||[]) as Product[]);
+   setLoading(false);
+  })();
+  return ()=>{active=false;};
+ },[]);
+
+ async function logout(){
+  const {error}=await db.auth.signOut();
+  if(error){setError(error.message);return;}
+  window.location.replace("/");
+ }
+ async function download(path:string|null){
+  if(!path)return;
+  const {data,error}=await db.storage.from("product-assets").createSignedUrl(path,60);
+  if(error){setError(error.message);return;}
+  window.location.href=data.signedUrl;
+ }
+ function chooseTab(next:"catalogue"|"achats"){
+  setTab(next);setNotice("");window.history.replaceState(null,"",next==="catalogue"?"/espace?tab=catalogue":"/espace?tab=achats");
+ }
+ function startPurchase(){
+  setNotice("Le paiement SaaSPay n'est pas encore activé. Aucun montant ne sera débité tant que la passerelle et sa confirmation serveur ne sont pas configurées.");
+ }
+
+ return <main className="dashboard shell espace-page">
+  <header className="topbar espace-topbar">
+   <a className="wordmark" href="/espace" aria-label="Projevia — catalogue">PROJEVIA<span>.</span></a>
+   <nav className="account-nav" aria-label="Navigation de l'espace personnel">
+    <button className={tab==="catalogue"?"active":""} onClick={()=>chooseTab("catalogue")}><Store size={16}/> Catalogue</button>
+    <button className={tab==="achats"?"active":""} onClick={()=>chooseTab("achats")}><ShoppingBag size={16}/> Mes achats</button>
+   </nav>
+   <div className="navright account-actions">
+    <span className="account-identity"><UserRound size={15}/><span>{fullName||email||"Mon compte"}</span></span>
+    <button className="button logout-button" onClick={logout}><LogOut size={15}/> Déconnexion</button>
+   </div>
+  </header>
+
+  <section className="dash-head espace-heading">
+   <div className="eyebrow">{tab==="catalogue"?"DÉCOUVRIR PROJEVIA":"VOTRE ESPACE PERSONNEL"}</div>
+   <h1>{tab==="catalogue"?"Le catalogue des concepts":"Mes achats"}</h1>
+   <p>{tab==="catalogue"?"Explorez les concepts et leurs dossiers pour donner forme à vos idées.":"Retrouvez vos achats et téléchargez les dossiers dont le paiement a été confirmé."}</p>
+  </section>
+
+  {error&&<p className="message">{error}</p>}
+  {notice&&<div className="notice-panel"><LockKeyhole size={18}/><p>{notice}</p></div>}
+
+  {loading?<p className="loading-copy">Chargement de votre espace…</p>:tab==="catalogue"?
+   products.length===0?
+    <div className="empty"><PackageOpen size={28}/><h3>Le catalogue se prépare</h3><p>Les premiers concepts seront bientôt publiés. Vous pourrez les retrouver ici.</p><a className="button" href="/#catalogue">Voir la présentation publique</a></div>:
+    <div className="member-product-grid">{products.map(product=><article className="member-product" key={product.id}>
+     <div className="member-product-art"><BookOpen size={30}/><span>CONCEPT PROJEVIA</span></div>
+     <div className="member-product-body"><h2>{product.title}</h2><p>{product.short_description}</p><div className="member-product-bottom"><strong>{money(product.price_xof)}</strong><button className="button primary" onClick={startPurchase}>Acheter <ArrowRight size={15}/></button></div></div>
+    </article>)}</div>
+   :
+   rows.length===0?
+    <div className="empty"><PackageOpen size={28}/><h3>Aucun achat pour le moment</h3><p>Les dossiers achetés apparaîtront ici après confirmation du paiement.</p><button className="button primary" onClick={()=>chooseTab("catalogue")}>Découvrir le catalogue <ArrowRight size={15}/></button></div>:
+    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"?<button className="button primary" onClick={()=>download(row.products?.pdf_path||null)}><Download size={15}/> Télécharger</button>:<span className="status">Non disponible</span>}</div></article>)}</div>
+  }
+  <p className="secure-foot"><ShieldCheck size={15}/> Les documents sont accessibles uniquement après confirmation du paiement.</p>
+ </main>;
+}
