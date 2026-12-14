@@ -6,7 +6,7 @@ import {BookOpen,Download,LogOut,PackageOpen,ShieldCheck,ShoppingBag,Store,UserR
 
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
 type Product={id:string;title:string;slug:string;short_description:string;description:string;price_xof:number;thumbnail_path:string|null;thumbnail_url?:string|null};
-type Purchase={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;pdf_path:string|null;pdf_path_2:string|null;short_description:string}|null};
+type Purchase={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;short_description:string}|null};
 
 const money=(value:number)=>new Intl.NumberFormat("fr-FR").format(value)+" FCFA";
 
@@ -35,8 +35,38 @@ export default function Espace(){
    setFullName(user.user_metadata?.full_name||"");
    const {data:profile}=await db.from("profiles").select("role").eq("id",user.id).single();
    if(profile?.role==="admin")setIsAdmin(true);
+
+   // SasPay only redirects after successful hosted checkout. Verify the exact
+   // pending purchase server-side before displaying any download action.
+   if(params.get("payment")==="return"){
+    const purchaseId=params.get("purchase_id")||"";
+    const {data:{session}}=await db.auth.getSession();
+    if(purchaseId && session?.access_token){
+     let finalStatus="PENDING";
+     for(let attempt=0;attempt<6 && active;attempt++){
+      const verifyResponse=await fetch("/api/saspay/confirm",{
+       method:"POST",
+       headers:{"Content-Type":"application/json","Authorization":`Bearer ${session.access_token}`},
+       body:JSON.stringify({purchaseId})
+      });
+      const verifyResult=await verifyResponse.json().catch(()=>null);
+      if(!verifyResponse.ok){
+       setError(verifyResult?.error||"Impossible de vérifier le paiement auprès de SasPay.");
+       break;
+      }
+      finalStatus=verifyResult?.status||"PENDING";
+      if(finalStatus==="SUCCESS"){setNotice("Paiement confirmé. Vos deux PDF sont maintenant disponibles dans Mes achats.");break;}
+      if(finalStatus==="FAILED"){setNotice("Le paiement a échoué. Aucun fichier n'a été débloqué.");break;}
+      if(attempt<5)await new Promise(resolve=>setTimeout(resolve,2500));
+     }
+     if(finalStatus==="PENDING")setNotice("Paiement en cours de confirmation. Revenez dans Mes achats dans quelques instants ; aucun fichier ne sera débloqué avant validation.");
+    }
+    window.history.replaceState(null,"","/espace?tab=achats");
+    setTab("achats");
+   }
+
    const [purchasesResult,productsResult]=await Promise.all([
-    db.from("purchases").select("id,status,amount_xof,created_at,products(title,pdf_path,pdf_path_2,short_description)").order("created_at",{ascending:false}),
+    db.from("purchases").select("id,status,amount_xof,created_at,products(title,short_description)").order("created_at",{ascending:false}),
     db.from("products").select("id,title,slug,short_description,description,price_xof,thumbnail_path").eq("status","published").order("created_at",{ascending:false})
    ]);
    if(!active)return;
@@ -62,11 +92,19 @@ export default function Espace(){
   if(error){setError(error.message);return;}
   window.location.replace("/");
  }
- async function download(path:string|null){
-  if(!path)return;
-  const {data,error}=await db.storage.from("product-assets").createSignedUrl(path,60);
-  if(error){setError(error.message);return;}
-  window.location.href=data.signedUrl;
+ async function download(purchaseId:string,fileNumber:1|2){
+  setError("");
+  try{
+   const {data:{session},error:sessionError}=await db.auth.getSession();
+   if(sessionError||!session?.access_token)throw new Error("Votre session a expiré. Reconnectez-vous.");
+   const response=await fetch(`/api/purchases/download?purchaseId=${encodeURIComponent(purchaseId)}&file=${fileNumber}`,{
+    headers:{Authorization:`Bearer ${session.access_token}`},
+    cache:"no-store"
+   });
+   const result=await response.json().catch(()=>null);
+   if(!response.ok||!result?.url)throw new Error(result?.error||"Téléchargement impossible.");
+   window.location.assign(result.url);
+  }catch(e){setError(e instanceof Error?e.message:"Téléchargement impossible.");}
  }
  function chooseTab(next:"catalogue"|"achats"){
   setTab(next);setNotice("");window.history.replaceState(null,"",next==="catalogue"?"/espace?tab=catalogue":"/espace?tab=achats");
@@ -124,7 +162,7 @@ export default function Espace(){
    :
    rows.length===0?
     <div className="empty"><PackageOpen size={28}/><h3>Aucun achat pour le moment</h3><p>Les dossiers achetés apparaîtront ici après confirmation du paiement.</p><button className="button primary" onClick={()=>chooseTab("catalogue")}>Découvrir le catalogue <ArrowRight size={15}/></button></div>:
-    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"?<div className="download-pair"><button className="button primary" onClick={()=>download(row.products?.pdf_path||null)}><Download size={15}/> Télécharger le PDF 1</button><button className="button primary" onClick={()=>download(row.products?.pdf_path_2||null)}><Download size={15}/> Télécharger le PDF 2</button></div>:<span className="status">Non disponible</span>}</div></article>)}</div>
+    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"?<div className="download-pair"><button className="button primary" onClick={()=>void download(row.id,1)}><Download size={15}/> Télécharger le PDF 1</button><button className="button primary" onClick={()=>void download(row.id,2)}><Download size={15}/> Télécharger le PDF 2</button></div>:<span className="status">Non disponible</span>}</div></article>)}</div>
   }
   <p className="secure-foot"><ShieldCheck size={15}/> Les documents sont accessibles uniquement après confirmation du paiement.</p>
  </main>;
