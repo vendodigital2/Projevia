@@ -5,7 +5,7 @@ import {createClient} from "@supabase/supabase-js";
 import {FileUp,LayoutDashboard,LogOut,PackagePlus,Users,Wallet,Trash2,Edit3,RefreshCw,CalendarDays,ShoppingBag} from "lucide-react";
 
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-type Product={id:string;title:string;slug:string;short_description:string;description:string|null;price_xof:number;status:string;pdf_path:string|null;thumbnail_path:string|null;created_at:string};
+type Product={id:string;title:string;slug:string;short_description:string;description:string|null;price_xof:number;status:string;pdf_path:string|null;pdf_path_2:string|null;thumbnail_path:string|null;created_at:string};
 type Sale={id:string;amount_xof:number;status:string;created_at:string;paid_at:string|null;user_id:string};
 type Period="30d"|"12m"|"all";
 const money=(n:number)=>new Intl.NumberFormat("fr-FR").format(n)+" FCFA";
@@ -14,7 +14,7 @@ export default function Admin(){
  const [allowed,setAllowed]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
  const [products,setProducts]=useState<Product[]>([]),[users,setUsers]=useState(0),[sales,setSales]=useState<Sale[]>([]);
  const [period,setPeriod]=useState<Period>("30d"),[title,setTitle]=useState(""),[slug,setSlug]=useState(""),[short,setShort]=useState(""),[description,setDescription]=useState(""),[price,setPrice]=useState("");
- const [pdf,setPdf]=useState<File|null>(null),[thumb,setThumb]=useState<File|null>(null),[editing,setEditing]=useState<string|null>(null),[notice,setNotice]=useState(""),[email,setEmail]=useState("");
+ const [pdf1,setPdf1]=useState<File|null>(null),[pdf2,setPdf2]=useState<File|null>(null),[thumb,setThumb]=useState<File|null>(null),[existingPdf1,setExistingPdf1]=useState<string|null>(null),[existingPdf2,setExistingPdf2]=useState<string|null>(null),[existingThumb,setExistingThumb]=useState<string|null>(null),[editing,setEditing]=useState<string|null>(null),[notice,setNotice]=useState(""),[email,setEmail]=useState("");
 
  async function refresh(){
   setLoading(true);
@@ -25,7 +25,7 @@ export default function Admin(){
   if(profileError||profile?.role!=="admin"){setNotice("Accès réservé au compte administrateur.");setLoading(false);return;}
   setAllowed(true);
   const [p,u,s]=await Promise.all([
-   db.from("products").select("id,title,slug,short_description,description,price_xof,status,pdf_path,thumbnail_path,created_at").order("created_at",{ascending:false}),
+   db.from("products").select("id,title,slug,short_description,description,price_xof,status,pdf_path,pdf_path_2,thumbnail_path,created_at").order("created_at",{ascending:false}),
    db.from("profiles").select("id",{count:"exact",head:true}),
    db.from("purchases").select("id,amount_xof,status,created_at,paid_at,user_id").eq("status","paid").order("paid_at",{ascending:false})
   ]);
@@ -40,18 +40,24 @@ export default function Admin(){
   return {count:filtered.length,revenue:filtered.reduce((sum,s)=>sum+Number(s.amount_xof||0),0),total:sales.reduce((sum,s)=>sum+Number(s.amount_xof||0),0)};
  },[sales,period]);
 
- function resetForm(){setEditing(null);setTitle("");setSlug("");setShort("");setDescription("");setPrice("");setPdf(null);setThumb(null);}
- function editProduct(p:Product){setEditing(p.id);setTitle(p.title);setSlug(p.slug);setShort(p.short_description);setDescription(p.description||"");setPrice(String(p.price_xof));setPdf(null);setThumb(null);window.scrollTo({top:0,behavior:"smooth"});}
+ function resetForm(){setEditing(null);setTitle("");setSlug("");setShort("");setDescription("");setPrice("");setPdf1(null);setPdf2(null);setThumb(null);setExistingPdf1(null);setExistingPdf2(null);setExistingThumb(null);}
+ function editProduct(p:Product){setEditing(p.id);setTitle(p.title);setSlug(p.slug);setShort(p.short_description);setDescription(p.description||"");setPrice(String(p.price_xof));setPdf1(null);setPdf2(null);setThumb(null);setExistingPdf1(p.pdf_path);setExistingPdf2(p.pdf_path_2);setExistingThumb(p.thumbnail_path);window.scrollTo({top:0,behavior:"smooth"});}
  async function publish(e:React.FormEvent){
   e.preventDefault();setBusy(true);setNotice("");
   try{
-   let pdfPath:string|undefined,thumbPath:string|undefined;
-   if(pdf){pdfPath="documents/"+crypto.randomUUID()+"-"+pdf.name;const {error}=await db.storage.from("product-assets").upload(pdfPath,pdf,{contentType:"application/pdf"});if(error)throw error;}
-   if(thumb){thumbPath="thumbnails/"+crypto.randomUUID()+"-"+thumb.name;const {error}=await db.storage.from("product-assets").upload(thumbPath,thumb);if(error)throw error;}
-   const values={title,slug,short_description:short,description,price_xof:Number(price),status:"published",...(pdfPath?{pdf_path:pdfPath}:{}),...(thumbPath?{thumbnail_path:thumbPath}:{})};
-   const result=editing?await db.from("products").update(values).eq("id",editing):await db.from("products").insert({...values,pdf_path:pdfPath||null,thumbnail_path:thumbPath||null});
+   if(!title.trim()||!description.trim()||!price||Number(price)<0)throw new Error("Renseignez le titre, la description et le prix.");
+   if(!editing&&(!pdf1||!pdf2||!thumb))throw new Error("Pour publier, ajoutez exactement deux PDF et une miniature.");
+   if((pdf1&&pdf1.type!=="application/pdf")||(pdf2&&pdf2.type!=="application/pdf"))throw new Error("Les deux documents doivent être au format PDF.");
+   if((!pdf1&&!existingPdf1)||(!pdf2&&!existingPdf2)||(!thumb&&!existingThumb))throw new Error("Les deux PDF et la miniature sont obligatoires.");
+   const upload=async(file:File,folder:string)=>{const path=folder+"/"+crypto.randomUUID()+"-"+file.name;const {error}=await db.storage.from("product-assets").upload(path,file,{contentType:file.type});if(error)throw error;return path;};
+   const pdfPath=pdf1?await upload(pdf1,"documents"):existingPdf1!;
+   const pdfPath2=pdf2?await upload(pdf2,"documents"):existingPdf2!;
+   const thumbPath=thumb?await upload(thumb,"thumbnails"):existingThumb!;
+   const generatedSlug=title.trim().toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+   const values={title:title.trim(),slug:generatedSlug,short_description:description.trim(),description:description.trim(),price_xof:Number(price),status:"published",pdf_path:pdfPath,pdf_path_2:pdfPath2,thumbnail_path:thumbPath};
+   const result=editing?await db.from("products").update(values).eq("id",editing):await db.from("products").insert(values);
    if(result.error)throw result.error;
-   setNotice(editing?"Concept modifié avec succès.":"Concept publié avec succès.");resetForm();await refresh();
+   setNotice(editing?"Publication mise à jour.":"Application publiée avec ses deux PDF.");resetForm();await refresh();
   }catch(e){setNotice(e instanceof Error?e.message:"Opération impossible.");}finally{setBusy(false);}
  }
  async function deleteProduct(p:Product){
@@ -82,14 +88,13 @@ export default function Admin(){
   <section className="admin-grid">
    <div className="admin-panel"><h2>{editing?"Modifier le concept":"Publier un nouveau concept"}</h2>
     <form onSubmit={publish}>
-     <label className="field">Titre<input value={title} onChange={e=>setTitle(e.target.value)} required/></label>
-     <label className="field">Identifiant URL<input value={slug} onChange={e=>setSlug(e.target.value)} required placeholder="mon-concept"/></label>
-     <label className="field">Résumé<input value={short} onChange={e=>setShort(e.target.value)} required/></label>
-     <label className="field">Description<textarea value={description} onChange={e=>setDescription(e.target.value)} rows={5}/></label>
-     <label className="field">Prix (FCFA)<input type="number" min="0" step="1" value={price} onChange={e=>setPrice(e.target.value)} required/></label>
-     <label className="field">Miniature {editing&&"(facultatif pour conserver l'actuelle)"}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setThumb(e.target.files?.[0]||null)}/></label>
-     <label className="field">Cahier des charges PDF {editing&&"(facultatif pour conserver l'actuel)"}<input type="file" accept="application/pdf" onChange={e=>setPdf(e.target.files?.[0]||null)}/></label>
-     <button className="button primary full" disabled={busy}><FileUp size={15}/>{busy?(editing?"Enregistrement…":"Publication…"):(editing?"Enregistrer les modifications":"Publier le concept")}</button>
+     <label className="field">Titre de l’application<input value={title} onChange={e=>setTitle(e.target.value)} required/></label>
+     <label className="field">Description de l’application<textarea value={description} onChange={e=>setDescription(e.target.value)} rows={6} required placeholder="Présentez le concept, son utilité et son fonctionnement."/></label>
+     <label className="field">Prix de vente (FCFA)<input type="number" min="0" step="1" value={price} onChange={e=>setPrice(e.target.value)} required/></label>
+     <label className="field">PDF 1 {!editing&&"— obligatoire"}<input type="file" accept="application/pdf,.pdf" onChange={e=>setPdf1(e.target.files?.[0]||null)} required={!editing&&!existingPdf1}/>{editing&&existingPdf1&&<small>Document déjà enregistré — choisissez un fichier pour le remplacer.</small>}</label>
+     <label className="field">PDF 2 {!editing&&"— obligatoire"}<input type="file" accept="application/pdf,.pdf" onChange={e=>setPdf2(e.target.files?.[0]||null)} required={!editing&&!existingPdf2}/>{editing&&existingPdf2&&<small>Document déjà enregistré — choisissez un fichier pour le remplacer.</small>}</label>
+     <label className="field">Miniature {!editing&&"— obligatoire"}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setThumb(e.target.files?.[0]||null)} required={!editing&&!existingThumb}/>{editing&&existingThumb&&<small>Miniature déjà enregistrée — choisissez une image pour la remplacer.</small>}</label>
+     <button className="button primary full" disabled={busy}><FileUp size={15}/>{busy?(editing?"Enregistrement…":"Publication…"):(editing?"Enregistrer les modifications":"Publier l’application")}</button>
      {editing&&<button type="button" className="button full" style={{marginTop:8}} onClick={resetForm}>Annuler la modification</button>}
     </form>
    </div>
