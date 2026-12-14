@@ -65,6 +65,30 @@ export default function Espace(){
     setTab("achats");
    }
 
+   // Also reconcile pending SasPay purchases whenever the buyer opens the
+   // account. This covers lost return redirects and sessions restored later.
+   const {data:{session:activeSession}}=await db.auth.getSession();
+   if(activeSession?.access_token){
+    const {data:pendingPurchases}=await db.from("purchases")
+     .select("id")
+     .eq("provider","saspay")
+     .eq("status","pending")
+     .limit(10);
+    for(const pending of pendingPurchases||[]){
+     if(!active)break;
+     try{
+      await fetch("/api/saspay/confirm",{
+       method:"POST",
+       headers:{"Content-Type":"application/json","Authorization":`Bearer ${activeSession.access_token}`},
+       body:JSON.stringify({purchaseId:pending.id}),
+       cache:"no-store"
+      });
+     }catch(e){
+      console.error("SasPay pending purchase reconciliation failed:",e);
+     }
+    }
+   }
+
    const [purchasesResult,productsResult]=await Promise.all([
     db.from("purchases").select("id,status,amount_xof,created_at,products(title,short_description)").order("created_at",{ascending:false}),
     db.from("products").select("id,title,slug,short_description,description,price_xof,thumbnail_path").eq("status","published").order("created_at",{ascending:false})
