@@ -55,12 +55,16 @@ export async function POST(request: Request) {
   const event = request.headers.get("x-webhook-event") || payload?.event || "";
   const secret = process.env.SASPAY_WEBHOOK_SECRET;
 
-  // SasPay validates a webhook URL while it is being registered, before
-  // it reveals the signing secret. A probe may be acknowledged, but it
-  // must never be allowed to update an order or mark a payment as paid.
+  // SasPay may send webhook.test as part of URL registration before the
+  // signing secret has been saved in our environment. Acknowledge that test
+  // event without trusting it or changing any purchase/payment state.
+  if (!secret && event === "webhook.test") {
+    return NextResponse.json({ received: true, probe: true }, { status: 200 });
+  }
+
+  // A plain unsigned connectivity probe is also safe to acknowledge. It
+  // never changes an order or marks a payment as paid.
   if (!secret && !signature) {
-    // Before SasPay reveals the signing secret, acknowledge its registration
-    // probe only. This path never parses a payment into an order transition.
     return NextResponse.json({ received: true, probe: true }, { status: 200 });
   }
 
