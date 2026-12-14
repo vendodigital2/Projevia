@@ -34,7 +34,7 @@ export default function Espace(){
    const {data:profile}=await db.from("profiles").select("role").eq("id",user.id).single();
    if(profile?.role==="admin")setIsAdmin(true);
    const [purchasesResult,productsResult]=await Promise.all([
-    db.from("purchases").select("id,status,amount_xof,created_at,products(title,pdf_path,short_description)").order("created_at",{ascending:false}),
+    db.from("purchases").select("id,status,amount_xof,created_at,products(title,pdf_path,pdf_path_2,short_description)").order("created_at",{ascending:false}),
     db.from("products").select("id,title,slug,short_description,description,price_xof,thumbnail_path").eq("status","published").order("created_at",{ascending:false})
    ]);
    if(!active)return;
