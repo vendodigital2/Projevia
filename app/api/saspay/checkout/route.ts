@@ -43,15 +43,17 @@ export async function POST(request: Request) {
       .single();
     if (productError || !product) return jsonError("Ce concept n'est plus disponible.", 404);
 
-    const price = BigInt(product.price_xof);
-    if (price <= 0n) return jsonError("Le prix de ce concept est invalide.", 400);
+    const priceXof = String(product.price_xof);
+    if (!/^[1-9]\\d*$/.test(priceXof) || !Number.isSafeInteger(Number(priceXof))) {
+      return jsonError("Le prix de ce concept est invalide.", 400);
+    }
 
     const { data: purchase, error: purchaseError } = await admin
       .from("purchases")
       .insert({
         user_id: authData.user.id,
         product_id: product.id,
-        amount_xof: Number(price),
+        amount_xof: Number(priceXof),
         status: "pending",
         provider: "saspay",
       })
@@ -72,7 +74,7 @@ export async function POST(request: Request) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        amount: `${price.toString()}.00`,
+        amount: `${priceXof}.00`,
         currency: "XOF",
         country: "BJ",
         description: `PROJEVIA — ${product.title}`,
