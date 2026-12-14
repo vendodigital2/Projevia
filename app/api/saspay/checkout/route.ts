@@ -48,20 +48,63 @@ export async function POST(request: Request) {
       return jsonError("Le prix de ce concept est invalide.", 400);
     }
 
-    const { data: purchase, error: purchaseError } = await admin
+    // A buyer can only have one purchase row per product. Reuse an existing
+    // pending/failed row on retries instead of attempting a duplicate INSERT.
+    const { data: existingPurchase, error: existingPurchaseError } = await admin
       .from("purchases")
-      .insert({
-        user_id: authData.user.id,
-        product_id: product.id,
-        amount_xof: Number(priceXof),
-        status: "pending",
-        provider: "saspay",
-      })
-      .select("id")
-      .single();
-    if (purchaseError || !purchase) {
-      return jsonError("Impossible de préparer votre commande. Réessayez.", 500);
+      .select("id,status")
+      .eq("user_id", authData.user.id)
+      .eq("product_id", product.id)
+      .maybeSingle();
+
+    if (existingPurchaseError) {
+      console.error("SasPay existing purchase lookup failed:", existingPurchaseError.message);
+      return jsonError("Impossible de vérifier votre commande. Réessayez.", 500);
     }
+
+    if (existingPurchase?.status === "paid") {
+      return jsonError("Vous avez déjà acheté ce concept. Retrouvez vos deux PDF dans Mes achats.", 409);
+    }
+
+    let purchaseId = existingPurchase?.id as string | undefined;
+    if (purchaseId) {
+      const { error: resetError } = await admin
+        .from("purchases")
+        .update({
+          amount_xof: Number(priceXof),
+          status: "pending",
+          provider: "saspay",
+          provider_reference: null,
+          paid_at: null,
+        })
+        .eq("id", purchaseId)
+        .eq("user_id", authData.user.id)
+        .neq("status", "paid");
+      if (resetError) {
+        console.error("SasPay pending purchase reset failed:", resetError.message);
+        return jsonError("Impossible de reprendre votre commande. Réessayez.", 500);
+      }
+    } else {
+      const { data: purchase, error: purchaseError } = await admin
+        .from("purchases")
+        .insert({
+          user_id: authData.user.id,
+          product_id: product.id,
+          amount_xof: Number(priceXof),
+          status: "pending",
+          provider: "saspay",
+        })
+        .select("id")
+        .single();
+
+      if (purchaseError || !purchase) {
+        console.error("SasPay purchase insert failed:", purchaseError?.message || "no row returned");
+        return jsonError("Impossible de préparer votre commande. Réessayez.", 500);
+      }
+      purchaseId = purchase.id;
+    }
+
+    const purchase = { id: purchaseId! };
 
     const fullName =
       typeof authData.user.user_metadata?.full_name === "string"
