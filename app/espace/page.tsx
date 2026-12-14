@@ -6,7 +6,7 @@ import {BookOpen,Download,LogOut,PackageOpen,ShieldCheck,ShoppingBag,Store,UserR
 
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
 type Product={id:string;title:string;slug:string;short_description:string;description:string;price_xof:number;thumbnail_path:string|null};
-type Purchase={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;pdf_path:string|null;short_description:string}|null};
+type Purchase={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;pdf_path:string|null;pdf_path_2:string|null;short_description:string}|null};
 
 const money=(value:number)=>new Intl.NumberFormat("fr-FR").format(value)+" FCFA";
 
@@ -98,8 +98,4 @@ export default function Espace(){
    :
    rows.length===0?
     <div className="empty"><PackageOpen size={28}/><h3>Aucun achat pour le moment</h3><p>Les dossiers achetés apparaîtront ici après confirmation du paiement.</p><button className="button primary" onClick={()=>chooseTab("catalogue")}>Découvrir le catalogue <ArrowRight size={15}/></button></div>:
-    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"?<button className="button primary" onClick={()=>download(row.products?.pdf_path||null)}><Download size={15}/> Télécharger</button>:<span className="status">Non disponible</span>}</div></article>)}</div>
-  }
-  <p className="secure-foot"><ShieldCheck size={15}/> Les documents sont accessibles uniquement après confirmation du paiement.</p>
- </main>;
-}
+    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"? <div style={{display:"grid",gap:8}}><button className="button primary" onClick={()=>download(row.products?.pdf_path||null)}><Download size={15}/> Télécharger le PDF 1</button><button className="button primary" onClick={()=>download(row.products?.pdf_path_2||null)}><Download size={15}/> Télécharger le PDF 2</button></div>:<span className="status">Non disponible</span>}</div></article>)}</div>
