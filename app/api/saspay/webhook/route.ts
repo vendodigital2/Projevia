@@ -1,0 +1,117 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { NextResponse } from "next/server";
+import { createSupabaseAdmin } from "@/lib/supabase/admin";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+function validSignature(rawBody: string, signature: string, timestamp: string, secret: string) {
+  if (!/^\d+$/.test(timestamp)) return false;
+  const seconds = Number(timestamp);
+  if (!Number.isSafeInteger(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
+  const expected = createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`, "utf8")
+    .digest("hex");
+  const received = Buffer.from(signature, "hex");
+  const expectedBuffer = Buffer.from(expected, "hex");
+  return received.length === expectedBuffer.length && timingSafeEqual(received, expectedBuffer);
+}
+
+export async function POST(request: Request) {
+  const secret = process.env.SASPAY_WEBHOOK_SECRET;
+  const apiKey = process.env.SASPAY_API_KEY;
+  if (!secret || !apiKey || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return NextResponse.json({ error: "Webhook non configuré." }, { status: 503 });
+  }
+
+  const rawBody = await request.text();
+  const signature = request.headers.get("x-webhook-signature") || "";
+  const timestamp = request.headers.get("x-webhook-timestamp") || "";
+  if (!signature || !validSignature(rawBody, signature, timestamp, secret)) {
+    return NextResponse.json({ error: "Signature invalide." }, { status: 401 });
+  }
+
+  let payload: any;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return NextResponse.json({ error: "Corps JSON invalide." }, { status: 400 });
+  }
+
+  const event = request.headers.get("x-webhook-event") || payload?.event || "";
+  if (event === "webhook.test") return NextResponse.json({ received: true });
+  if (event !== "transaction.success" && event !== "transaction.failed") {
+    return NextResponse.json({ received: true, ignored: true });
+  }
+
+  const data = payload?.data;
+  const paymentId = typeof data?.id === "string" ? data.id : "";
+  const purchaseId = typeof data?.metadata?.purchase_id === "string" ? data.metadata.purchase_id : "";
+  if (!paymentId || !purchaseId) {
+    return NextResponse.json({ error: "Référence de paiement ou commande absente." }, { status: 400 });
+  }
+
+  const admin = createSupabaseAdmin();
+  const { data: purchase, error: purchaseError } = await admin
+    .from("purchases")
+    .select("id,status,amount_xof,provider")
+    .eq("id", purchaseId)
+    .eq("provider", "saspay")
+    .single();
+  if (purchaseError || !purchase) {
+    return NextResponse.json({ error: "Commande inconnue." }, { status: 404 });
+  }
+  if (purchase.status === "paid") return NextResponse.json({ received: true, alreadyPaid: true });
+
+  let finalStatus: "paid" | "failed" | null = event === "transaction.failed" ? "failed" : null;
+  let verifiedPayload: unknown = null;
+
+  if (event === "transaction.success") {
+    const verificationResponse = await fetch(
+      `https://api.saspay.me/api/v1/payments/${encodeURIComponent(paymentId)}/verify/`,
+      { headers: { Authorization: `Bearer ${apiKey}` }, cache: "no-store" },
+    );
+    const verificationBody = await verificationResponse.json().catch(() => null);
+    const verified = verificationBody?.data ?? verificationBody;
+    verifiedPayload = verificationBody;
+    if (!verificationResponse.ok) {
+      return NextResponse.json({ error: "Vérification SasPay temporairement indisponible." }, { status: 503 });
+    }
+    if (verified?.status === "PENDING") {
+      return NextResponse.json({ error: "Paiement toujours en attente." }, { status: 503 });
+    }
+    if (verified?.status !== "SUCCESS" || verified?.currency !== "XOF") {
+      finalStatus = "failed";
+    } else {
+      finalStatus = "paid";
+    }
+  }
+
+  const eventInsert = await admin.from("payment_events").insert({
+    purchase_id: purchase.id,
+    provider_event_id: paymentId,
+    event_type: event,
+    payload: { webhook: payload, verification: verifiedPayload },
+  });
+  if (eventInsert.error?.code === "23505") {
+    return NextResponse.json({ received: true, duplicate: true });
+  }
+  if (eventInsert.error) {
+    console.error("SasPay event persistence failed:", eventInsert.error.message);
+    return NextResponse.json({ error: "Événement non enregistré." }, { status: 500 });
+  }
+
+  const update = await admin
+    .from("purchases")
+    .update(finalStatus === "paid"
+      ? { status: "paid", paid_at: new Date().toISOString() }
+      : { status: "failed" })
+    .eq("id", purchase.id)
+    .neq("status", "paid");
+  if (update.error) {
+    console.error("SasPay purchase update failed:", update.error.message);
+    return NextResponse.json({ error: "Mise à jour de la commande impossible." }, { status: 500 });
+  }
+
+  return NextResponse.json({ received: true });
+}
