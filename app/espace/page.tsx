@@ -5,7 +5,7 @@ import {createClient} from "@supabase/supabase-js";
 import {BookOpen,Download,LogOut,PackageOpen,ShieldCheck,ShoppingBag,Store,UserRound,ArrowRight,LockKeyhole} from "lucide-react";
 
 const db=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
-type Product={id:string;title:string;slug:string;short_description:string;description:string;price_xof:number;thumbnail_path:string|null};
+type Product={id:string;title:string;slug:string;short_description:string;description:string;price_xof:number;thumbnail_path:string|null;thumbnail_url?:string|null};
 type Purchase={id:string;status:string;amount_xof:number;created_at:string;products:{title:string;pdf_path:string|null;pdf_path_2:string|null;short_description:string}|null};
 
 const money=(value:number)=>new Intl.NumberFormat("fr-FR").format(value)+" FCFA";
@@ -19,6 +19,7 @@ export default function Espace(){
  const [isAdmin,setIsAdmin]=useState(false);
  const [loading,setLoading]=useState(true);
  const [notice,setNotice]=useState("");
+ const [expanded,setExpanded]=useState<string[]>([]);
  const [error,setError]=useState("");
 
  useEffect(()=>{
@@ -41,7 +42,15 @@ export default function Espace(){
    if(purchasesResult.error)setError(purchasesResult.error.message);
    else setRows((purchasesResult.data||[]) as unknown as Purchase[]);
    if(productsResult.error)setError(productsResult.error.message);
-   else setProducts((productsResult.data||[]) as Product[]);
+   else {
+ const items=(productsResult.data||[]) as Product[];
+ const withImages=await Promise.all(items.map(async item=>{
+  if(!item.thumbnail_path)return {...item,thumbnail_url:null};
+  const {data}=await db.storage.from("product-assets").createSignedUrl(item.thumbnail_path,3600);
+  return {...item,thumbnail_url:data?.signedUrl||null};
+ }));
+ if(active)setProducts(withImages);
+}
    setLoading(false);
   })();
   return ()=>{active=false;};
@@ -61,8 +70,8 @@ export default function Espace(){
  function chooseTab(next:"catalogue"|"achats"){
   setTab(next);setNotice("");window.history.replaceState(null,"",next==="catalogue"?"/espace?tab=catalogue":"/espace?tab=achats");
  }
- function startPurchase(){
-  setNotice("Le paiement SaaSPay n'est pas encore activé. Aucun montant ne sera débité tant que la passerelle et sa confirmation serveur ne sont pas configurées.");
+ function startPurchase(productId:string){
+  setNotice("Le paiement SasPay sera ouvert ici dès que la passerelle sera activée. Aucun paiement ne sera simulé.");
  }
 
  return <main className="dashboard shell espace-page">
@@ -92,10 +101,14 @@ export default function Espace(){
    products.length===0?
     <div className="empty"><PackageOpen size={28}/><h3>Le catalogue se prépare</h3><p>Les premiers concepts seront bientôt publiés. Vous pourrez les retrouver ici.</p><a className="button" href="/#catalogue">Voir la présentation publique</a></div>:
     <div className="member-product-grid">{products.map(product=><article className="member-product" key={product.id}>
-     <div className="member-product-art"><BookOpen size={30}/><span>CONCEPT PROJEVIA</span></div>
-     <div className="member-product-body"><h2>{product.title}</h2><p>{product.short_description}</p><div className="member-product-bottom"><strong>{money(product.price_xof)}</strong><button className="button primary" onClick={startPurchase}>Acheter <ArrowRight size={15}/></button></div></div>
+     <div className="member-product-art">{product.thumbnail_url?<img src={product.thumbnail_url} alt={product.title}/>:<><BookOpen size={30}/><span>CONCEPT PROJEVIA</span></>}</div>
+     <div className="member-product-body"><h2>{product.title}</h2><p>{(product.description||product.short_description).length>180&&!expanded.includes(product.id)?(product.description||product.short_description).slice(0,180).trim()+"…":(product.description||product.short_description)}</p>{(product.description||product.short_description).length>180&&<button className="read-more" onClick={()=>setExpanded(v=>v.includes(product.id)?v.filter(x=>x!==product.id):[...v,product.id])}>{expanded.includes(product.id)?"Voir moins":"Voir plus"}</button>}<div className="member-product-bottom"><strong>{money(product.price_xof)}</strong><button className="button primary" onClick={()=>startPurchase(product.id)}>Acheter <ArrowRight size={15}/></button></div></div>
     </article>)}</div>
    :
    rows.length===0?
     <div className="empty"><PackageOpen size={28}/><h3>Aucun achat pour le moment</h3><p>Les dossiers achetés apparaîtront ici après confirmation du paiement.</p><button className="button primary" onClick={()=>chooseTab("catalogue")}>Découvrir le catalogue <ArrowRight size={15}/></button></div>:
-    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"? <div style={{display:"grid",gap:8}}><button className="button primary" onClick={()=>download(row.products?.pdf_path||null)}><Download size={15}/> Télécharger le PDF 1</button><button className="button primary" onClick={()=>download(row.products?.pdf_path_2||null)}><Download size={15}/> Télécharger le PDF 2</button></div>:<span className="status">Non disponible</span>}</div></article>)}</div>
+    <div className="purchase-list">{rows.map(row=><article className="purchase" key={row.id}><div className="purchase-icon"><BookOpen/></div><div className="purchase-copy"><h3>{row.products?.title||"Concept Projevia"}</h3><p>{row.products?.short_description}</p><small>{new Date(row.created_at).toLocaleDateString("fr-FR")} · {row.status==="paid"?"Paiement confirmé":row.status==="failed"?"Paiement échoué":row.status==="refunded"?"Remboursé":"En attente"}</small></div><div className="purchase-action">{row.status==="paid"?<div className="download-pair"><button className="button primary" onClick={()=>download(row.products?.pdf_path||null)}><Download size={15}/> Télécharger le PDF 1</button><button className="button primary" onClick={()=>download(row.products?.pdf_path_2||null)}><Download size={15}/> Télécharger le PDF 2</button></div>:<span className="status">Non disponible</span>}</div></article>)}</div>
+  }
+  <p className="secure-foot"><ShieldCheck size={15}/> Les documents sont accessibles uniquement après confirmation du paiement.</p>
+ </main>;
+}
