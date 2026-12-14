@@ -111,3 +111,14 @@ p{line-height:1.75}
  .member-product-bottom{align-items:stretch;flex-direction:column}
  .member-product-bottom .button{width:100%}
 }
+
+/* Catalogue: miniatures, descriptions repliables et actions */
+.product-cover img,.member-product-art img{width:100%;height:100%;object-fit:cover;display:block}
+.product-cover{overflow:hidden}
+.member-product-art{overflow:hidden}
+.read-more{display:inline-flex;background:none;border:0;padding:4px 0;margin:3px 0 8px;color:#d7e0ee;text-decoration:underline;text-underline-offset:3px;font:600 13px 'DM Sans',sans-serif;cursor:pointer;align-self:flex-start}
+.product-info .price{font-size:16px;font-weight:700;letter-spacing:.2px}
+.member-product-bottom strong{font-size:17px;font-weight:700}
+.download-pair{display:grid;gap:8px}
+.download-pair .button{white-space:nowrap}
+@media(max-width:620px){.product-cover{height:190px}.download-pair .button{width:100%;white-space:normal}}
