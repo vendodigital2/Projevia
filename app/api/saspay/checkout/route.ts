@@ -80,7 +80,7 @@ export async function POST(request: Request) {
         description: `PROJEVIA — ${product.title}`,
         customer_email: authData.user.email,
         customer_name: fullName,
-        return_url: `${appUrl.replace(/\/$/, "")}/espace?tab=achats&payment=return`,
+        return_url: `${appUrl.replace(/\/$/, "")}/espace?tab=achats&payment=return&purchase_id=${encodeURIComponent(purchase.id)}`,
         metadata: {
           purchase_id: purchase.id,
           user_id: authData.user.id,
