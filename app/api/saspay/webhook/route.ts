@@ -8,7 +8,10 @@ export const dynamic = "force-dynamic";
 // SasPay may probe the endpoint when a webhook is registered.
 // Keep this health check public and independent from payment secrets.
 export async function GET() {
-  return NextResponse.json({ status: "ok", service: "projevia-saspay-webhook" }, { status: 200 });
+  return NextResponse.json(
+    { success: true, data: { status: "ok", service: "projevia-saspay-webhook" }, code: 200 },
+    { status: 200, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 // Some provider dashboards validate callback URLs with HEAD or OPTIONS.
@@ -59,7 +62,10 @@ export async function POST(request: Request) {
   // signing secret has been saved in our environment. Acknowledge that test
   // event without trusting it or changing any purchase/payment state.
   if (!secret && event === "webhook.test") {
-    return NextResponse.json({ received: true, probe: true }, { status: 200 });
+    return NextResponse.json(
+      { success: true, data: { received: true, probe: true }, code: 200 },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   // A plain unsigned connectivity probe is also safe to acknowledge. It
