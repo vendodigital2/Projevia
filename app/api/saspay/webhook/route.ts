@@ -12,7 +12,7 @@ export async function GET() {
 }
 
 function validSignature(rawBody: string, signature: string, timestamp: string, secret: string) {
-  if (!/^\\d+$/.test(timestamp)) return false;
+  if (!/^\d+$/.test(timestamp)) return false;
   const seconds = Number(timestamp);
   if (!Number.isSafeInteger(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
   const expected = createHmac("sha256", secret)
