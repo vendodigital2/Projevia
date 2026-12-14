@@ -24,28 +24,44 @@ function validSignature(rawBody: string, signature: string, timestamp: string, s
 }
 
 export async function POST(request: Request) {
-  const secret = process.env.SASPAY_WEBHOOK_SECRET;
-  const apiKey = process.env.SASPAY_API_KEY;
-  if (!secret || !apiKey || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return NextResponse.json({ error: "Webhook non configuré." }, { status: 503 });
-  }
-
   const rawBody = await request.text();
   const signature = request.headers.get("x-webhook-signature") || "";
   const timestamp = request.headers.get("x-webhook-timestamp") || "";
+
+  let payload: any = null;
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    // A dashboard connectivity probe may use an empty or non-JSON body.
+  }
+
+  const event = request.headers.get("x-webhook-event") || payload?.event || "";
+  const secret = process.env.SASPAY_WEBHOOK_SECRET;
+
+  // SasPay validates a webhook URL while it is being registered, before
+  // it reveals the signing secret. A probe may be acknowledged, but it
+  // must never be allowed to update an order or mark a payment as paid.
+  if (!secret && !signature && (!event || event === "webhook.test")) {
+    return NextResponse.json({ received: true, probe: true }, { status: 200 });
+  }
+
+  if (!secret) {
+    return NextResponse.json({ error: "Webhook non configuré." }, { status: 503 });
+  }
+
   if (!signature || !validSignature(rawBody, signature, timestamp, secret)) {
     return NextResponse.json({ error: "Signature invalide." }, { status: 401 });
   }
 
-  let payload: any;
-  try {
-    payload = JSON.parse(rawBody);
-  } catch {
-    return NextResponse.json({ error: "Corps JSON invalide." }, { status: 400 });
+  // A signed test event only confirms delivery and does not need database
+  // or payment credentials.
+  if (event === "webhook.test") return NextResponse.json({ received: true });
+
+  const apiKey = process.env.SASPAY_API_KEY;
+  if (!apiKey || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return NextResponse.json({ error: "Webhook non configuré." }, { status: 503 });
   }
 
-  const event = request.headers.get("x-webhook-event") || payload?.event || "";
-  if (event === "webhook.test") return NextResponse.json({ received: true });
   if (event !== "transaction.success" && event !== "transaction.failed") {
     return NextResponse.json({ received: true, ignored: true });
   }
