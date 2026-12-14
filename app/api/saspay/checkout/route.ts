@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     // pending/failed row on retries instead of attempting a duplicate INSERT.
     const { data: existingPurchase, error: existingPurchaseError } = await admin
       .from("purchases")
-      .select("id,status")
+      .select("id,status,provider_reference")
       .eq("user_id", authData.user.id)
       .eq("product_id", product.id)
       .maybeSingle();
@@ -64,6 +64,60 @@ export async function POST(request: Request) {
 
     if (existingPurchase?.status === "paid") {
       return jsonError("Vous avez déjà acheté ce concept. Retrouvez vos deux PDF dans Mes achats.", 409);
+    }
+
+    // Never overwrite an existing SasPay session: the buyer may already have
+    // completed payment even if the browser did not return to Projevia.
+    if (existingPurchase?.status === "pending" && existingPurchase.provider_reference) {
+      const previousSessionResponse = await fetch(
+        `https://api.saspay.me/api/v1/checkout-sessions/${encodeURIComponent(existingPurchase.provider_reference)}/status/`,
+        { method: "GET", headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, cache: "no-store" },
+      );
+      const previousBody = await previousSessionResponse.json().catch(() => null);
+      const previousEnvelope = previousBody?.data ?? previousBody;
+      const previousSession = previousEnvelope?.checkout_session ?? previousEnvelope?.session ?? previousEnvelope?.payment ?? previousEnvelope;
+
+      if (!previousSessionResponse.ok) {
+        const upstreamMessage = previousBody?.error?.message;
+        return jsonError(
+          typeof upstreamMessage === "string"
+            ? `Impossible de vérifier votre paiement précédent auprès de SasPay : ${upstreamMessage}`
+            : "Votre paiement précédent doit être vérifié avant toute nouvelle tentative. Aucun nouveau paiement n'a été lancé.",
+          503,
+        );
+      }
+
+      const previousStatusValue = previousSession?.status ?? previousEnvelope?.status ?? previousBody?.status;
+      const previousStatus = typeof previousStatusValue === "string" ? previousStatusValue.toUpperCase() : "";
+      if (previousStatus === "PENDING") {
+        return jsonError("Un paiement précédent est toujours en cours. Aucun nouveau paiement n'a été lancé. Consultez Mes achats.", 409);
+      }
+      if (previousStatus === "SUCCESS") {
+        const previousCurrency = previousSession?.currency ?? previousEnvelope?.currency ?? previousBody?.currency;
+        const previousAmount = previousSession?.amount ?? previousEnvelope?.amount ?? previousBody?.amount;
+        if ((typeof previousCurrency === "string" && previousCurrency.toUpperCase() !== "XOF") ||
+            (previousAmount != null && Number(previousAmount) !== Number(product.price_xof))) {
+          return jsonError("SasPay confirme une transaction, mais son montant ou sa devise ne correspond pas à cette commande. Contactez le support avant toute nouvelle tentative.", 409);
+        }
+        const { error: paidUpdateError } = await admin.from("purchases")
+          .update({ status: "paid", paid_at: new Date().toISOString() })
+          .eq("id", existingPurchase.id)
+          .eq("status", "pending");
+        if (paidUpdateError) {
+          console.error("SasPay previous successful purchase update failed:", paidUpdateError.message);
+          return jsonError("SasPay confirme le paiement, mais Projevia n'a pas pu actualiser votre commande. Contactez le support.", 500);
+        }
+        await admin.from("payment_events").upsert({
+          purchase_id: existingPurchase.id,
+          provider_event_id: `checkout-session:${existingPurchase.provider_reference}:SUCCESS`,
+          event_type: "checkout_session.verified",
+          payload: previousBody ?? {},
+        }, { onConflict: "provider_event_id", ignoreDuplicates: true });
+        return jsonError("Votre paiement est déjà confirmé. Retrouvez vos deux PDF dans Mes achats.", 409);
+      }
+      if (previousStatus !== "FAILED") {
+        return jsonError("Le statut de votre paiement précédent n'est pas reconnu. Aucun nouveau paiement n'a été lancé afin d'éviter un double débit.", 502);
+      }
     }
 
     let purchaseId = existingPurchase?.id as string | undefined;
