@@ -5,8 +5,14 @@ import { createSupabaseAdmin } from "@/lib/supabase/admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// SasPay may probe the endpoint when a webhook is registered.
+// Keep this health check public and independent from payment secrets.
+export async function GET() {
+  return NextResponse.json({ status: "ok", service: "projevia-saspay-webhook" }, { status: 200 });
+}
+
 function validSignature(rawBody: string, signature: string, timestamp: string, secret: string) {
-  if (!/^\d+$/.test(timestamp)) return false;
+  if (!/^\\d+$/.test(timestamp)) return false;
   const seconds = Number(timestamp);
   if (!Number.isSafeInteger(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
   const expected = createHmac("sha256", secret)
