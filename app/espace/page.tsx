@@ -21,6 +21,7 @@ export default function Espace(){
  const [notice,setNotice]=useState("");
  const [expanded,setExpanded]=useState<string[]>([]);
  const [error,setError]=useState("");
+ const [purchasing,setPurchasing]=useState<string|null>(null);
 
  useEffect(()=>{
   const params=new URLSearchParams(window.location.search);
@@ -70,8 +71,24 @@ export default function Espace(){
  function chooseTab(next:"catalogue"|"achats"){
   setTab(next);setNotice("");window.history.replaceState(null,"",next==="catalogue"?"/espace?tab=catalogue":"/espace?tab=achats");
  }
- function startPurchase(productId:string){
-  setNotice("Le paiement SasPay sera ouvert ici dès que la passerelle sera activée. Aucun paiement ne sera simulé.");
+ async function startPurchase(productId:string){
+  if(purchasing)return;
+  setPurchasing(productId);setNotice("");setError("");
+  try{
+   const {data:{session},error:sessionError}=await db.auth.getSession();
+   if(sessionError||!session?.access_token)throw new Error("Votre session a expiré. Reconnectez-vous.");
+   const response=await fetch("/api/saspay/checkout",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Authorization":`Bearer ${session.access_token}`},
+    body:JSON.stringify({productId})
+   });
+   const result=await response.json().catch(()=>null);
+   if(!response.ok||!result?.checkoutUrl)throw new Error(result?.error||"Impossible de démarrer le paiement.");
+   window.location.assign(result.checkoutUrl);
+  }catch(e){
+   setError(e instanceof Error?e.message:"Le paiement n'a pas pu être initialisé.");
+   setPurchasing(null);
+  }
  }
 
  return <main className="dashboard shell espace-page">
@@ -102,7 +119,7 @@ export default function Espace(){
     <div className="empty"><PackageOpen size={28}/><h3>Le catalogue se prépare</h3><p>Les premiers concepts seront bientôt publiés. Vous pourrez les retrouver ici.</p><a className="button" href="/#catalogue">Voir la présentation publique</a></div>:
     <div className="member-product-grid">{products.map(product=><article className="member-product" key={product.id}>
      <div className="member-product-art">{product.thumbnail_url?<img src={product.thumbnail_url} alt={product.title}/>:<><BookOpen size={30}/><span>CONCEPT PROJEVIA</span></>}</div>
-     <div className="member-product-body"><h2>{product.title}</h2><p>{(product.description||product.short_description).length>180&&!expanded.includes(product.id)?(product.description||product.short_description).slice(0,180).trim()+"…":(product.description||product.short_description)}</p>{(product.description||product.short_description).length>180&&<button className="read-more" onClick={()=>setExpanded(v=>v.includes(product.id)?v.filter(x=>x!==product.id):[...v,product.id])}>{expanded.includes(product.id)?"Voir moins":"Voir plus"}</button>}<div className="member-product-bottom"><strong>{money(product.price_xof)}</strong><button className="button primary" onClick={()=>startPurchase(product.id)}>Acheter <ArrowRight size={15}/></button></div></div>
+     <div className="member-product-body"><h2>{product.title}</h2><p>{(product.description||product.short_description).length>180&&!expanded.includes(product.id)?(product.description||product.short_description).slice(0,180).trim()+"…":(product.description||product.short_description)}</p>{(product.description||product.short_description).length>180&&<button className="read-more" onClick={()=>setExpanded(v=>v.includes(product.id)?v.filter(x=>x!==product.id):[...v,product.id])}>{expanded.includes(product.id)?"Voir moins":"Voir plus"}</button>}<div className="member-product-bottom"><strong>{money(product.price_xof)}</strong><button className="button primary" disabled={purchasing===product.id} onClick={()=>void startPurchase(product.id)}>{purchasing===product.id?"Préparation…":"Acheter"} <ArrowRight size={15}/></button></div></div>
     </article>)}</div>
    :
    rows.length===0?
