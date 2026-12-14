@@ -87,20 +87,6 @@ export async function POST(request: Request) {
     }
   }
 
-  const eventInsert = await admin.from("payment_events").insert({
-    purchase_id: purchase.id,
-    provider_event_id: paymentId,
-    event_type: event,
-    payload: { webhook: payload, verification: verifiedPayload },
-  });
-  if (eventInsert.error?.code === "23505") {
-    return NextResponse.json({ received: true, duplicate: true });
-  }
-  if (eventInsert.error) {
-    console.error("SasPay event persistence failed:", eventInsert.error.message);
-    return NextResponse.json({ error: "Événement non enregistré." }, { status: 500 });
-  }
-
   const update = await admin
     .from("purchases")
     .update(finalStatus === "paid"
@@ -111,6 +97,17 @@ export async function POST(request: Request) {
   if (update.error) {
     console.error("SasPay purchase update failed:", update.error.message);
     return NextResponse.json({ error: "Mise à jour de la commande impossible." }, { status: 500 });
+  }
+
+  const eventInsert = await admin.from("payment_events").insert({
+    purchase_id: purchase.id,
+    provider_event_id: `${paymentId}:${event}`,
+    event_type: event,
+    payload: { webhook: payload, verification: verifiedPayload },
+  });
+  if (eventInsert.error && eventInsert.error.code !== "23505") {
+    console.error("SasPay event persistence failed:", eventInsert.error.message);
+    return NextResponse.json({ error: "Événement non enregistré." }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });
