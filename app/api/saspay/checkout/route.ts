@@ -44,7 +44,7 @@ export async function POST(request: Request) {
     if (productError || !product) return jsonError("Ce concept n'est plus disponible.", 404);
 
     const priceXof = String(product.price_xof);
-    if (!/^[1-9]\\d*$/.test(priceXof) || !Number.isSafeInteger(Number(priceXof))) {
+    if (!/^[1-9]\d*$/.test(priceXof) || !Number.isSafeInteger(Number(priceXof))) {
       return jsonError("Le prix de ce concept est invalide.", 400);
     }
 
@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       await admin.from("purchases").update({ status: "failed" }).eq("id", purchase.id);
       return jsonError(
         responseBody?.error?.message || "SasPay n'a pas pu créer la page de paiement.",
-        checkoutResponse.status >= 400 && checkoutResponse.status < 600 ? 502 : 502,
+        502,
       );
     }
 
