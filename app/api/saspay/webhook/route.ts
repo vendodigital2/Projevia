@@ -11,6 +11,23 @@ export async function GET() {
   return NextResponse.json({ status: "ok", service: "projevia-saspay-webhook" }, { status: 200 });
 }
 
+// Some provider dashboards validate callback URLs with HEAD or OPTIONS.
+export async function HEAD() {
+  return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function OPTIONS() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Allow": "GET, HEAD, POST, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-Webhook-Signature, X-Webhook-Timestamp, X-Webhook-Event",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 function validSignature(rawBody: string, signature: string, timestamp: string, secret: string) {
   if (!/^\d+$/.test(timestamp)) return false;
   const seconds = Number(timestamp);
@@ -41,7 +58,9 @@ export async function POST(request: Request) {
   // SasPay validates a webhook URL while it is being registered, before
   // it reveals the signing secret. A probe may be acknowledged, but it
   // must never be allowed to update an order or mark a payment as paid.
-  if (!secret && !signature && (!event || event === "webhook.test")) {
+  if (!secret && !signature) {
+    // Before SasPay reveals the signing secret, acknowledge its registration
+    // probe only. This path never parses a payment into an order transition.
     return NextResponse.json({ received: true, probe: true }, { status: 200 });
   }
 
