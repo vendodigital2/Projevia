@@ -71,7 +71,10 @@ export async function POST(request: Request) {
   // A plain unsigned connectivity probe is also safe to acknowledge. It
   // never changes an order or marks a payment as paid.
   if (!secret && !signature) {
-    return NextResponse.json({ received: true, probe: true }, { status: 200 });
+    return NextResponse.json(
+      { success: true, data: { received: true, probe: true }, code: 200 },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   if (!secret) {
