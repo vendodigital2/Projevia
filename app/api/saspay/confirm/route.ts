@@ -67,7 +67,7 @@ export async function POST(request: Request) {
 
     const status = typeof verified?.status === "string" ? verified.status.toUpperCase() : "";
     const currency = typeof verified?.currency === "string" ? verified.currency.toUpperCase() : "";
-    const amountValue = verified?.amount ?? verified?.charged;
+    const amountValue = verified?.amount;
     const amount = amountValue === undefined || amountValue === null ? null : String(amountValue);
     const expectedAmount = `${purchase.amount_xof}.00`;
 
